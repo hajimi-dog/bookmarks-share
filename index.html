@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>我的云端知识库 (V17 极速流版)</title>
+    <style>
+        :root {
+            --bg-color: #f8fafc;
+            --primary: #3b82f6;
+            --text-main: #1e293b;
+            --text-sub: #64748b;
+            --border: #e2e8f0;
+            --folder-bg: #ffffff;
+            --lock-color: #94a3b8;
+            --selected-bg: #eff6ff;
+            --selected-border: #3b82f6;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background-color: var(--bg-color); color: var(--text-main);
+            margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center;
+            min-height: 100vh; user-select: none; padding-bottom: 120px;
+        }
+
+        .container { width: 100%; max-width: 960px; }
+
+        /* 顶部导航 */
+        header {
+            display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 24px; background: #fff; padding: 16px 24px;
+            border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+            min-height: 40px;
+        }
+        h1 { font-size: 20px; font-weight: 700; margin: 0; display: flex; align-items: center; gap: 8px; }
+
+        /* 状态标签 */
+        .badge { font-size: 12px; padding: 4px 8px; border-radius: 4px; background: #eee; color: #666; font-weight: normal; }
+        .badge.loading { background: #dbeafe; color: #2563eb; }
+        .badge.admin { background: #fee2e2; color: #ef4444; border: 1px solid #fecaca; }
+        .badge.batch { background: #dbeafe; color: #1d4ed8; border: 1px solid #bfdbfe; }
+
+        /* 显隐控制 */
+        body:not(.is-admin) .admin-only { display: none !important; }
+        body:not(.is-batch-mode) .batch-only { display: none !important; } /* 仅批量模式显示 */
+        body:not(.is-admin) .folder-header { cursor: default; }
+        
+        /* 管理员模式 */
+        body.is-admin .folder-header:hover { background-color: #f8fafc; border-color: #cbd5e1; cursor: pointer; }
+
+        .btn-group { display: flex; gap: 10px; align-items: center; }
+        .btn { background-color: var(--primary); color: white; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 14px; transition: opacity 0.2s; }
+        .btn:hover { opacity: 0.9; }
+        .btn-secondary { background: #f1f5f9; color: #333; }
+        .btn-secondary:hover { background: #e2e8f0; }
+
+        /* 节点样式 */
+        .folder-node { margin-bottom: 8px; }
+        .folder-header {
+            display: flex; align-items: center; padding: 10px 14px;
+            background: var(--folder-bg); border: 1px solid var(--border);
+            border-radius: 8px; transition: background 0.2s; position: relative;
+        }
+        /* 拖拽反馈 */
+        .folder-header.drag-bg { background-color: #eff6ff !important; border-color: var(--primary) !important; }
+
+        .folder-title { flex: 1; font-weight: 600; font-size: 15px; color: #334155; margin-left: 8px; }
+        .folder-arrow { color: #94a3b8; transition: transform 0.2s; font-size: 12px; }
+        .folder-node.open > .folder-header .folder-arrow { transform: rotate(90deg); }
+        .nested-content { display: none; padding-left: 20px; margin-top: 8px; border-left: 2px solid #f1f5f9; margin-left: 10px; }
+        .folder-node.open > .nested-content { display: block; }
+        
+        .folder-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.2s; }
+        body.is-admin .folder-header:hover .folder-actions { opacity: 1; }
+        .mini-btn { padding: 4px 8px; font-size: 12px; border-radius: 4px; border: none; cursor: pointer; background: #e2e8f0; color: #475569; }
+        .mini-btn:hover { background: #cbd5e1; color: #1e293b; }
+
+        /* 全选工具栏 */
+        .select-all-bar {
+            display: flex; align-items: center; padding: 5px 10px; margin-bottom: 5px;
+            font-size: 13px; color: var(--primary); cursor: pointer;
+            background: #eff6ff; border-radius: 6px; width: fit-content;
+        }
+        .select-all-bar:hover { background: #dbeafe; }
+
+        /* 书签网格 */
+        .bookmarks-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 12px; padding: 5px 0 20px 0; }
+        .has-subfolders .bookmarks-grid { border-top: 1px solid #e2e8f0; padding-top: 15px; margin-top: 5px; }
+
+        .bookmark-card {
+            background: #fff; border-radius: 8px; padding: 16px 10px;
+            display: flex; flex-direction: column; align-items: center;
+            text-decoration: none; color: #333; border: 1px solid transparent;
+            box-shadow: 0 1px 2px rgba(0,0,0,0.05); position: relative;
+            transition: all 0.2s;
+        }
+        /* 普通模式点击跳转 */
+        body:not(.is-admin) .bookmark-card { cursor: pointer; }
+        /* 批量模式点击选择 */
+        body.is-batch-mode .bookmark-card { cursor: pointer !important; }
+        
+        /* 选中状态 */
+        .bookmark-card.selected {
+            background-color: var(--selected-bg);
+            border-color: var(--selected-border);
+            box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.2);
+            transform: scale(0.98);
+        }
+        .bookmark-card.selected::after {
+            content: "✓"; position: absolute; top: 5px; right: 5px;
+            background: var(--primary); color: white; width: 20px; height: 20px;
+            border-radius: 50%; font-size: 12px; display: flex; align-items: center; justify-content: center;
+        }
+
+        .bm-icon { width: 32px; height: 32px; margin-bottom: 8px; border-radius: 6px; }
+        .bm-name { font-size: 12px; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        
+        /* 批量操作浮动栏 */
+        .batch-bar {
+            position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%) translateY(200%);
+            background: #1e293b; color: white; padding: 12px 24px; border-radius: 50px;
+            display: flex; align-items: center; gap: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            z-index: 2000; transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        .batch-bar.show { transform: translateX(-50%) translateY(0); }
+        .batch-btn { background: rgba(255,255,255,0.2); color: white; border: none; padding: 6px 14px; border-radius: 20px; cursor: pointer; font-size: 13px; }
+        .batch-btn:hover { background: rgba(255,255,255,0.3); }
+        .batch-btn.danger { background: #ef4444; }
+
+        /* 其他原有样式... */
+        .card-del-btn {
+            position: absolute; top: -6px; right: -6px; width: 22px; height: 22px;
+            background: #ef4444; color: white; border-radius: 50%;
+            display: none; align-items: center; justify-content: center;
+            font-size: 14px; border: 2px solid #fff; cursor: pointer; z-index: 5;
+        }
+        body.is-admin:not(.is-batch-mode) .bookmark-card:hover .card-del-btn { display: flex; }
+        body.is-batch-mode .card-del-btn { display: none !important; }
+
+        .add-folder-row {
+            display: flex; align-items: center; padding: 8px 14px;
+            border: 2px dashed #e2e8f0; border-radius: 8px;
+            margin-bottom: 12px; cursor: pointer; color: #64748b;
+            transition: all 0.2s; background: rgba(255,255,255,0.5);
+        }
+        .add-folder-row:hover { border-color: var(--primary); color: var(--primary); background: #eff6ff; }
+        .quick-add-card { border: 2px dashed #cbd5e1; background: transparent; cursor: pointer; justify-content: center; color: #94a3b8; min-height: 80px; }
+        .quick-add-card:hover { border-color: var(--primary); color: var(--primary); background: #eff6ff; }
+        .quick-add-icon { font-size: 20px; margin-bottom: 5px; }
+
+        .admin-lock {
+            position: fixed; bottom: 20px; right: 20px;
+            width: 40px; height: 40px; border-radius: 50%; background: white; border: 1px solid #e2e8f0;
+            display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--lock-color);
+            box-shadow: 0 4px 10px rgba(0,0,0,0.05); transition: all 0.3s; z-index: 1000;
+        }
+        .admin-lock:hover { transform: scale(1.1); }
+        .admin-lock.unlocked { background: #fee2e2; color: #ef4444; border-color: #fca5a5; }
+
+        .side-controls { position: fixed; right: 20px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; gap: 12px; z-index: 999; }
+        .side-btn {
+            width: 44px; height: 44px; border-radius: 50%; background: white; border: 1px solid #e2e8f0;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.08); cursor: pointer; font-size: 18px; 
+            display: flex; align-items: center; justify-content: center; color: #64748b;
+        }
+        .side-btn:hover { background: var(--primary); color: white; }
+
+        .modal-overlay { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.4); display: none; justify-content: center; align-items: center; z-index: 2000; backdrop-filter: blur(2px); }
+        .modal { background: #fff; padding: 24px; border-radius: 16px; width: 90%; max-width: 400px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); }
+        .form-group { margin-bottom: 16px; }
+        .form-group input, .form-group select { width: 100%; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; box-sizing: border-box; }
+        .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
+    </style>
+</head>
+<body>
+
+<div class="side-controls">
+    <button class="side-btn" onclick="expandAll()" title="展开">➕</button>
+    <button class="side-btn" onclick="collapseAll()" title="折叠">➖</button>
+</div>
+
+<!-- 底部批量操作栏 -->
+<div id="batchBar" class="batch-bar">
+    <span id="batchCount">已选 0 项</span>
+    <span style="opacity:0.3">|</span>
+    <span style="font-size:12px; opacity:0.7; margin-right:10px;">提示: 拖动任意选中项即可批量移动</span>
+    <button class="batch-btn" onclick="openBatchMoveModal()">📂 按钮移动</button>
+    <button class="batch-btn danger" onclick="batchDelete()">🗑 批量删除</button>
+    <button class="batch-btn" onclick="toggleBatchMode()">退出</button>
+</div>
+
+<div class="admin-lock" id="adminLockBtn" onclick="toggleAdminMode()" title="管理员登录">🔒</div>
+
+<div class="container">
+    <header>
+        <h1>📚 共享书签 <span id="statusBadge" class="badge">加载中...</span></h1>
+        
+        <div class="btn-group admin-only">
+            <button id="batchModeBtn" class="btn btn-secondary" onclick="toggleBatchMode()">☑️ 批量管理</button>
+            <span style="width:1px; height:20px; background:#e2e8f0; margin:0 5px;"></span>
+            <input type="file" id="importInput" accept=".html" hidden onchange="handleImport(this)">
+            <button class="btn btn-secondary" onclick="document.getElementById('importInput').click()">📥 导入</button>
+            <button class="btn btn-secondary" onclick="exportBookmarks()">📤 导出</button>
+            <button class="btn" onclick="openFolderModal('root')">📁 新建根目录</button>
+        </div>
+    </header>
+
+    <div id="rootContainer"></div>
+</div>
+
+<!-- 弹窗 -->
+<div class="modal-overlay" id="bmModal">
+    <div class="modal">
+        <h3>新增书签</h3>
+        <input type="text" id="bmName" placeholder="名称" class="form-group" style="width:100%;">
+        <input type="text" id="bmUrl" placeholder="https://" class="form-group" style="width:100%;">
+        <input type="hidden" id="bmParentId">
+        <div class="modal-actions">
+            <button class="btn btn-secondary" onclick="closeModal('bmModal')">取消</button>
+            <button class="btn" onclick="saveBookmark()">保存</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="folderModal">
+    <div class="modal">
+        <h3>新建文件夹</h3>
+        <input type="text" id="folderName" placeholder="文件夹名称" class="form-group" style="width:100%;">
+        <input type="hidden" id="folderParentId">
+        <div class="modal-actions">
+            <button class="btn btn-secondary" onclick="closeModal('folderModal')">取消</button>
+            <button class="btn" onclick="saveFolder()">创建</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="batchMoveModal">
+    <div class="modal">
+        <h3>批量移动到...</h3>
+        <select id="batchTargetId" class="form-group"></select>
+        <div class="modal-actions">
+            <button class="btn btn-secondary" onclick="closeModal('batchMoveModal')">取消</button>
+            <button class="btn" onclick="confirmBatchMove()">确定移动</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ==========================================
+    // ▼▼▼ 请在这里填入你的 JSONBin ID ▼▼▼
+    // ==========================================
+    
+    const PUBLIC_BIN_ID = "6922c196d0ea881f40fa7f87"; 
+    
+    // ==========================================
+
+    let API_KEY = localStorage.getItem('my_bookmark_key') || ""; 
+    let rootData = [];
+    let isAdmin = false;
+    let draggedNode = null; 
+    let isBatchMode = false;
+    let selectedIds = new Set();
+    
+    // 标记是否正在批量拖拽
+    let isBatchDrag = false;
+
+    document.addEventListener('DOMContentLoaded', () => {
+        if (PUBLIC_BIN_ID === "这里填入你的 Bin ID" || !PUBLIC_BIN_ID) {
+            document.getElementById('rootContainer').innerHTML = '<div style="text-align:center; padding:50px; color:#666">请先在代码中填入 PUBLIC_BIN_ID</div>';
+            return;
+        }
+        if (API_KEY) { isAdmin = true; toggleAdminUI(true); }
+        syncData(); 
+    });
+
+    async function syncData() {
+        updateStatus("同步中...", "loading");
+        try {
+            const res = await fetch(`https://api.jsonbin.io/v3/b/${PUBLIC_BIN_ID}/latest`, { method: 'GET', headers: { 'X-Bin-Meta': 'false' } });
+            if (!res.ok) throw new Error("读取失败");
+            const data = await res.json();
+            rootData = data.record || data;
+            render();
+            updateStatus(isAdmin ? "管理员模式" : "只读模式", isAdmin ? "admin" : "");
+        } catch (e) { console.error(e); updateStatus("同步失败", "error"); }
+    }
+
+    async function uploadData() {
+        if (!isAdmin || !API_KEY) return alert("无权操作");
+        updateStatus("保存中...", "loading");
+        try {
+            const res = await fetch(`https://api.jsonbin.io/v3/b/${PUBLIC_BIN_ID}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json', 'X-Master-Key': API_KEY },
+                body: JSON.stringify(rootData)
+            });
+            if (!res.ok) throw new Error("写入失败");
+            updateStatus("已保存", "admin");
+        } catch (e) { alert("保存失败"); updateStatus("保存失败", "error"); }
+    }
+
+    // --- 批量管理 ---
+    function toggleBatchMode() {
+        isBatchMode = !isBatchMode;
+        selectedIds.clear();
+        
+        const btn = document.getElementById('batchModeBtn');
+        const bar = document.getElementById('batchBar');
+        
+        if (isBatchMode) {
+            document.body.classList.add('is-batch-mode');
+            btn.style.background = '#dbeafe'; btn.style.color = '#1e40af';
+            bar.classList.add('show');
+            updateBatchUI();
+        } else {
+            document.body.classList.remove('is-batch-mode');
+            btn.style.background = ''; btn.style.color = '';
+            bar.classList.remove('show');
+            render();
+        }
+    }
+
+    function toggleSelection(id) {
+        if (selectedIds.has(id)) selectedIds.delete(id);
+        else selectedIds.add(id);
+        render(); updateBatchUI();
+    }
+
+    // ★★★ V17 新增：一键全选本组 ★★★
+    function selectAllInFolder(folderId) {
+        const folder = findNodeById(rootData, folderId);
+        if(!folder || !folder.children) return;
+        
+        const links = folder.children.filter(c => c.type === 'link');
+        if(links.length === 0) return;
+
+        // 检查是否全选了
+        const allSelected = links.every(link => selectedIds.has(link.id));
+
+        if(allSelected) {
+            // 反选：全部取消
+            links.forEach(link => selectedIds.delete(link.id));
+        } else {
+            // 全选
+            links.forEach(link => selectedIds.add(link.id));
+        }
+        render(); updateBatchUI();
+    }
+
+    function updateBatchUI() { document.getElementById('batchCount').innerText = `已选 ${selectedIds.size} 项`; }
+
+    // --- 批量移动 (拖拽 & 按钮) ---
+    function openBatchMoveModal() {
+        if (selectedIds.size === 0) return alert("请先选择书签");
+        const sel = document.getElementById('batchTargetId');
+        sel.innerHTML = '<option value="root">/ (根目录)</option>' + getFolderOptions(rootData).join('');
+        document.getElementById('batchMoveModal').style.display = 'flex';
+    }
+
+    function confirmBatchMove() {
+        const targetId = document.getElementById('batchTargetId').value;
+        performBatchMove(targetId);
+        closeModal('batchMoveModal');
+    }
+
+    function performBatchMove(targetId) {
+        const nodesToMove = [];
+        selectedIds.forEach(id => { const node = findAndRemove(rootData, id); if (node) nodesToMove.push(node); });
+
+        if (targetId === 'root') rootData.push(...nodesToMove);
+        else {
+            const target = findNodeById(rootData, targetId);
+            if (target) { target.children.push(...nodesToMove); target.isOpen = true; } 
+            else rootData.push(...nodesToMove);
+        }
+        
+        // 移动后清空选择
+        selectedIds.clear();
+        isBatchMode = false; // 退出批量模式
+        document.body.classList.remove('is-batch-mode');
+        document.getElementById('batchBar').classList.remove('show');
+        document.getElementById('batchModeBtn').style.background = '';
+        document.getElementById('batchModeBtn').style.color = '';
+        
+        uploadData();
+        render();
+    }
+
+    function batchDelete() {
+        if (selectedIds.size === 0) return;
+        if (!confirm(`删除 ${selectedIds.size} 个书签？`)) return;
+        selectedIds.forEach(id => findAndRemove(rootData, id));
+        uploadData(); toggleBatchMode(); render();
+    }
+
+    // --- 渲染 ---
+    function render() {
+        const container = document.getElementById('rootContainer');
+        container.innerHTML = rootData.length ? rootData.map(createNodeHTML).join('') : '<div style="text-align:center; color:#999; padding:40px;">暂无书签</div>';
+    }
+
+    function createNodeHTML(node) {
+        if (node.type === 'link') {
+            const isSelected = selectedIds.has(node.id) ? 'selected' : '';
+            // 批量模式下：点击选择，拖拽开启
+            const clickEvent = isBatchMode ? `onclick="event.preventDefault(); toggleSelection('${node.id}')"` : '';
+            // 管理员任何时候都可以拖拽，但如果是批量模式，触发特殊拖拽
+            const dragAttrs = isAdmin ? `draggable="true" ondragstart="handleDragStart(event, '${node.id}', 'link')" ondragend="handleDragEnd(event)"` : '';
+
+            return `
+                <div class="bookmark-card ${isSelected}" ${dragAttrs} ${clickEvent}>
+                    <div class="card-del-btn admin-only" onclick="deleteNode(event, '${node.id}')">×</div>
+                    <a href="${node.url}" target="_blank" style="text-decoration:none; display:flex; flex-direction:column; align-items:center; width:100%; ${isBatchMode ? 'pointer-events:none;' : ''}">
+                        <img src="${getFavicon(node.url)}" class="bm-icon" loading="lazy">
+                        <div class="bm-name">${node.name}</div>
+                    </a>
+                </div>
+            `;
+        } else {
+            const subFolders = (node.children || []).filter(c => c.type === 'folder');
+            const subLinks = (node.children || []).filter(c => c.type === 'link');
+            
+            let dragEvents = '';
+            if (isAdmin && !isBatchMode) {
+                // 仅非批量模式下允许文件夹作为源拖动，但始终作为放置目标
+                dragEvents = `draggable="true" ondragstart="handleDragStart(event, '${node.id}', 'folder')"`;
+            }
+            // 放置目标始终开启
+            if(isAdmin) {
+                dragEvents += ` ondragend="handleDragEnd(event)" ondragover="handleDragOver(event, '${node.id}')" ondragleave="handleDragLeave(event)" ondrop="handleDrop(event, '${node.id}')"`;
+            }
+
+            // ★★★ V17 新增：批量模式下的全选按钮 ★★★
+            let selectAllBtn = '';
+            if (isBatchMode && subLinks.length > 0) {
+                selectAllBtn = `
+                    <div class="select-all-bar batch-only" onclick="selectAllInFolder('${node.id}')">
+                        ☑️ 全选本组 (${subLinks.length})
+                    </div>
+                `;
+            }
+
+            return `
+                <div class="folder-node ${node.isOpen ? 'open' : ''}" id="node-${node.id}">
+                    <div class="folder-header" id="header-${node.id}" onclick="toggleFolder('${node.id}')" ${dragEvents}>
+                        <span class="folder-arrow">▶</span>
+                        <span style="font-size:18px; margin-right:8px;">${node.isOpen ? '📂' : '📁'}</span>
+                        <span class="folder-title">${node.name}</span>
+                        <div class="folder-actions admin-only" onclick="event.stopPropagation()">
+                            <button class="mini-btn" onclick="openBmModal('${node.id}')">+书签</button>
+                            <button class="mini-btn" onclick="openFolderModal('${node.id}')">+文件夹</button>
+                            <button class="mini-btn" onclick="renameNode('${node.id}')">重命名</button>
+                            <button class="mini-btn" onclick="deleteNode(event, '${node.id}')" style="color:red">删除</button>
+                        </div>
+                    </div>
+                    <div class="nested-content ${subFolders.length > 0 ? 'has-subfolders' : ''}">
+                        ${subFolders.map(createNodeHTML).join('')}
+                        <div class="add-folder-row admin-only" onclick="openFolderModal('${node.id}')">
+                            <span style="margin-right:8px; font-size:16px">📁</span><span style="font-size:14px; font-weight:500">+ 新建子文件夹</span>
+                        </div>
+                        
+                        ${selectAllBtn}
+
+                        <div class="bookmarks-grid">
+                            ${subLinks.map(createNodeHTML).join('')}
+                            <div class="bookmark-card quick-add-card admin-only" onclick="openBmModal('${node.id}')">
+                                <div class="quick-add-icon">🔖</div><div class="bm-name">添加书签</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+    }
+
+    // --- 拖拽逻辑 (支持批量) ---
+    function handleDragStart(e, id, type) {
+        if(!isAdmin) return;
+        
+        // ★ V17 逻辑：如果是批量模式，且拖动的是已选中的项 -> 触发批量拖动
+        if (isBatchMode && type === 'link' && selectedIds.has(id)) {
+            isBatchDrag = true;
+            // 视觉上可以做些处理，比如显示“移动N项”
+            e.dataTransfer.effectAllowed = 'move';
+        } else {
+            isBatchDrag = false;
+            draggedNode = {id, type};
+        }
+        e.stopPropagation();
+    }
+
+    function handleDragEnd(e) { draggedNode = null; isBatchDrag = false; clearDragStyles(); }
+    
+    function handleDragOver(e, tid) {
+        if(!isAdmin) return;
+        if(!isBatchDrag && (!draggedNode || draggedNode.id===tid)) return; // 批量拖动时不检查自身ID
+        
+        e.preventDefault(); e.stopPropagation(); 
+        document.getElementById('header-'+tid).classList.add('drag-bg');
+    }
+    
+    function handleDragLeave(e) { clearDragStyles(); }
+    
+    function handleDrop(e, tid) { 
+        e.preventDefault(); e.stopPropagation(); clearDragStyles();
+        
+        // ★ V17 逻辑：批量移动
+        if (isBatchDrag) {
+            performBatchMove(tid); // 直接调用移动逻辑
+            return;
+        }
+
+        // 普通移动
+        if(!draggedNode) return;
+        const item = findAndRemove(rootData, draggedNode.id);
+        const target = findNodeById(rootData, tid);
+        if(item && target) { target.children.push(item); target.isOpen = true; uploadData(); render(); }
+    }
+
+    function clearDragStyles() { document.querySelectorAll('.folder-header').forEach(h => h.classList.remove('drag-bg')); }
+
+    // --- 权限/通用 ---
+    function toggleAdminMode() {
+        if(isAdmin) { if(confirm("退出管理员？")) { isAdmin=false; API_KEY=""; localStorage.removeItem('my_bookmark_key'); toggleAdminUI(false); if(isBatchMode) toggleBatchMode(); } }
+        else { const k=prompt("输入 Key:"); if(k) { API_KEY=k; localStorage.setItem('my_bookmark_key', k); isAdmin=true; toggleAdminUI(true); updateStatus("管理员模式", "admin"); } }
+    }
+    function toggleAdminUI(enable) {
+        document.body.classList.toggle('is-admin', enable);
+        const lock = document.getElementById('adminLockBtn');
+        lock.classList.toggle('unlocked', enable);
+        lock.innerText = enable ? '🔓' : '🔒';
+        updateStatus(enable ? "管理员模式" : "只读模式");
+    }
+    function updateStatus(t, c) { const b = document.getElementById('statusBadge'); b.innerText = t; b.className = `badge ${c||''} ${isBatchMode?'batch':''}`; }
+    
+    // CRUD
+    function saveBookmark() {
+        const name=document.getElementById('bmName').value, url=document.getElementById('bmUrl').value, pid=document.getElementById('bmParentId').value;
+        if(!url) return;
+        addToParent(pid, { id: uuid(), type: 'link', name: name||'未命名', url: url.startsWith('http')?url:'https://'+url });
+        uploadData(); render(); closeModal('bmModal');
+    }
+    function saveFolder() {
+        const name=document.getElementById('folderName').value, pid=document.getElementById('folderParentId').value;
+        if(!name) return;
+        addToParent(pid, { id: uuid(), type: 'folder', name, children: [], isOpen: true });
+        uploadData(); render(); closeModal('folderModal');
+    }
+    function addToParent(pid, node) { if(pid==='root') rootData.push(node); else { const p=findNodeById(rootData, pid); if(p) { p.children.push(node); p.isOpen=true; } } }
+    function deleteNode(e, id) { e.stopPropagation(); if(confirm("删除?")) { findAndRemove(rootData, id); uploadData(); render(); } }
+    function renameNode(id) { e=event; e.stopPropagation(); const n=findNodeById(rootData, id); const v=prompt("新名:", n.name); if(v) { n.name=v; uploadData(); render(); } }
+    
+    // Import/Export
+    const ROOT_NAME_MAP = { 'Bookmarks Bar': '书签栏', 'Favorites Bar': '书签栏', '收藏夹栏': '书签栏', 'Personal Toolbar Folder': '书签栏' };
+    function handleImport(input) {
+        if(!isAdmin) return; const f=input.files[0]; if(!f) return;
+        const r=new FileReader(); r.onload=e=>{
+            const p=new DOMParser(), d=p.parseFromString(e.target.result,'text/html');
+            let n=parseDL(d.querySelector('dl')); n.forEach(x=>{if(x.type==='folder'&&ROOT_NAME_MAP[x.name])x.name='书签栏'});
+            mergeBookmarks(rootData, n); uploadData(); render(); alert('导入成功');
+        }; r.readAsText(f); input.value='';
+    }
+    function mergeBookmarks(t, s) { s.forEach(src=>{ const ex=t.find(x=>x.name===src.name&&x.type===src.type); if(ex){if(ex.type==='folder'){mergeBookmarks(ex.children, src.children);ex.isOpen=true}else{if(ex.url!==src.url)t.push(src)}}else t.push(src) }); }
+    function parseDL(dl) { if(!dl) return []; let nodes=[]; Array.from(dl.children).forEach(el=>{ if(el.tagName==='DT'){ const a=el.querySelector(':scope > a'); if(a) nodes.push({id:uuid(),type:'link',name:a.textContent,url:a.href}); else{ const h3=el.querySelector(':scope > h3'), nextDl=el.querySelector(':scope > dl'); if(h3&&nextDl) nodes.push({id:uuid(),type:'folder',name:h3.textContent,isOpen:false,children:parseDL(nextDl)}); } } }); return nodes; }
+    function exportBookmarks() { const a=document.createElement('a'); a.href="data:text/json;charset=utf-8,"+encodeURIComponent(JSON.stringify(rootData)); a.download="bookmarks.json"; a.click(); }
+
+    // Helpers
+    function findNodeById(n, id) { for(let x of n) { if(x.id===id) return x; if(x.children) { const f=findNodeById(x.children, id); if(f) return f; } } return null; }
+    function findAndRemove(n, id) { for(let i=0; i<n.length; i++) { if(n[i].id===id) return n.splice(i, 1)[0]; if(n[i].children) { const f=findAndRemove(n[i].children, id); if(f) return f; } } return null; }
+    function toggleFolder(id) { const n=findNodeById(rootData, id); if(n) { n.isOpen=!n.isOpen; render(); } }
+    function expandAll() { setOpen(rootData, true); render(); }
+    function collapseAll() { setOpen(rootData, false); render(); }
+    function setOpen(n, s) { n.forEach(x=>{ if(x.type==='folder') { x.isOpen=s; if(x.children) setOpen(x.children, s); } }); }
+    function uuid() { return Math.random().toString(36).substr(2, 9); }
+    function getFavicon(u) { try { return `https://www.google.com/s2/favicons?domain=${new URL(u).hostname}&sz=64`; } catch { return ''; } }
+    function getFolderOptions(n, d=0) { let opts=[]; n.forEach(x=>{ if(x.type==='folder') { const p='&nbsp;&nbsp;'.repeat(d)+(d>0?'└ ':''); opts.push(`<option value="${x.id}">${p}${x.name}</option>`); if(x.children) opts=opts.concat(getFolderOptions(x.children, d+1)); } }); return opts; }
+    function openBmModal(pid) { document.getElementById('bmParentId').innerHTML=getFolderOptions(rootData).join(''); if(pid) document.getElementById('bmParentId').value=pid; document.getElementById('bmName').value=''; document.getElementById('bmUrl').value=''; document.getElementById('bmModal').style.display='flex'; }
+    function openFolderModal(pid) { document.getElementById('folderParentId').innerHTML='<option value="root">/ (根目录)</option>'+getFolderOptions(rootData).join(''); if(pid) document.getElementById('folderParentId').value=pid; document.getElementById('folderName').value=''; document.getElementById('folderModal').style.display='flex'; }
+    function closeModal(id) { document.getElementById(id).style.display='none'; }
+    document.querySelectorAll('.modal-overlay').forEach(el=>el.addEventListener('click',e=>{if(e.target===el)el.style.display='none'}));
+</script>
+</body>
+</html>
